@@ -25,6 +25,7 @@ export interface RequestLogItem {
 export interface OpenAIChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  [key: string]: unknown;
 }
 
 export interface OpenAIChatCompletionRequest {
@@ -33,4 +34,5 @@ export interface OpenAIChatCompletionRequest {
   temperature?: number;
   stream?: boolean;
   max_tokens?: number;
+  [key: string]: unknown;
 }
