@@ -27,8 +27,9 @@ export class JwtGuard implements CanActivate {
     return true;
   }
 
-  private extractBearerToken(header: string | undefined): string {
-    const [type, token] = header?.split(' ') ?? [];
+  private extractBearerToken(header: string | string[] | undefined): string {
+    const value = Array.isArray(header) ? header[0] : header;
+    const [type, token] = value?.split(' ') ?? [];
     if (type !== 'Bearer' || !token) throw new UnauthorizedException('Missing bearer token');
     return token;
   }
