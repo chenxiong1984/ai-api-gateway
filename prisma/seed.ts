@@ -24,9 +24,9 @@ async function main() {
   });
 
   const providers = [
-    { name: 'OpenAI', baseUrl: 'https://api.openai.com/v1' },
-    { name: 'Anthropic', baseUrl: 'https://api.anthropic.com/v1' },
-    { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' }
+    { name: 'Demo OpenAI Compatible Provider', baseUrl: 'https://api.openai.com', apiKey: process.env.OPENAI_API_KEY || 'dummy', status: 'ACTIVE' as const, priority: 1, timeoutMs: 30000 },
+    { name: 'Anthropic', baseUrl: 'https://api.anthropic.com', apiKey: 'dummy', status: 'DISABLED' as const, priority: 100, timeoutMs: 30000 },
+    { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com', apiKey: 'dummy', status: 'DISABLED' as const, priority: 100, timeoutMs: 30000 }
   ];
 
   for (const provider of providers) {
@@ -34,7 +34,7 @@ async function main() {
   }
 
   const models = [
-    { slug: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'OpenAI', providerModelId: 'gpt-4o-mini', contextLength: 128000, inputPricePer1M: '1.000000', outputPricePer1M: '4.000000', capabilities: ['chat', 'json', 'tools', 'streaming'], description: 'Cost-effective OpenAI chat model for common workloads.' },
+    { slug: 'gpt-4o-mini', name: 'GPT-4o mini', provider: 'Demo OpenAI Compatible Provider', providerModelId: 'gpt-4o-mini', contextLength: 128000, inputPricePer1M: '1.000000', outputPricePer1M: '4.000000', capabilities: ['chat', 'json', 'tools', 'streaming'], description: 'Cost-effective OpenAI chat model for common workloads.' },
     { slug: 'claude-3-5-sonnet', name: 'Claude 3.5 Sonnet', provider: 'Anthropic', providerModelId: 'claude-3-5-sonnet-20241022', contextLength: 200000, inputPricePer1M: '21.000000', outputPricePer1M: '105.000000', capabilities: ['chat', 'json', 'tools', 'streaming'], description: 'High capability Anthropic model for reasoning and coding.' },
     { slug: 'deepseek-chat', name: 'DeepSeek Chat', provider: 'DeepSeek', providerModelId: 'deepseek-chat', contextLength: 64000, inputPricePer1M: '1.000000', outputPricePer1M: '2.000000', capabilities: ['chat', 'json', 'streaming'], description: 'DeepSeek general purpose chat model.' }
   ];
@@ -63,9 +63,9 @@ async function main() {
     });
     const provider = await prisma.provider.findUniqueOrThrow({ where: { name: item.provider } });
     await prisma.modelChannel.upsert({
-      where: { modelId_providerId_providerModelId: { modelId: model.id, providerId: provider.id, providerModelId: item.providerModelId } },
-      update: { enabled: true, weight: 100 },
-      create: { modelId: model.id, providerId: provider.id, providerModelId: item.providerModelId, enabled: true, weight: 100 }
+      where: { modelId_providerId_upstreamModelName: { modelId: model.id, providerId: provider.id, upstreamModelName: item.providerModelId } },
+      update: { upstreamModelName: item.providerModelId, providerModelId: item.providerModelId, status: 'ACTIVE', priority: item.slug === 'gpt-4o-mini' ? 1 : 100, enabled: true, weight: 100 },
+      create: { modelId: model.id, providerId: provider.id, upstreamModelName: item.providerModelId, providerModelId: item.providerModelId, status: 'ACTIVE', priority: item.slug === 'gpt-4o-mini' ? 1 : 100, enabled: true, weight: 100 }
     });
   }
 

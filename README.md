@@ -2,7 +2,7 @@
 
 AI API Gateway 是一个 Web SaaS 版 AI API 聚合网关平台骨架，目标是为团队提供统一模型接入、API Key 管理、价格展示、请求日志、余额计量和管理后台能力。
 
-> Phase 2 已将 Phase 1 的 mock 架构升级为可运行的基础 SaaS 后端：Prisma/PostgreSQL、用户注册登录、JWT、API Key 管理、余额查询、模型查询，以及 OpenAI 兼容 mock 网关。当前仍不接真实 OpenAI/Claude/DeepSeek 上游 API，也不实现真实支付。
+> Phase 3 已将 `/v1/chat/completions` 从 mock response 升级为可转发到 OpenAI-compatible 上游的基础网关：平台 API Key 校验、Provider/ModelChannel 选择、非流式转发、usage 记账、余额扣费和请求日志。当前仍不实现真实支付、stream 转发、复杂 fallback、图片/音频/embedding。
 
 ## 技术栈
 
@@ -49,6 +49,7 @@ API_PORT=4000
 NEXT_PUBLIC_API_BASE_URL=http://localhost:4000
 JWT_SECRET=replace-with-a-long-random-secret
 JWT_EXPIRES_IN=7d
+OPENAI_API_KEY=
 ```
 
 `.env` 不应提交到 Git。
@@ -74,7 +75,8 @@ Seed 会初始化：
 - 管理员账号：`admin@example.com` / `Admin123456`
 - 默认用户分组：`Default`
 - 示例模型：`gpt-4o-mini`、`claude-3-5-sonnet`、`deepseek-chat`
-- 示例 Provider 与模型通道
+- 示例 Provider：`Demo OpenAI Compatible Provider`（`baseUrl=https://api.openai.com`，API Key 从 `OPENAI_API_KEY` 读取，缺失时使用 dummy）
+- 示例模型通道：`gpt-4o-mini` -> `gpt-4o-mini`，priority=1，status=ACTIVE
 
 ### 5. 启动后端 API
 
@@ -168,14 +170,58 @@ curl http://localhost:4000/v1/models \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-### 测试 `/v1/chat/completions`
+### 测试真实转发 `/v1/chat/completions`
+
+Phase 3 的 Chat Completions 会转发到 `{provider.baseUrl}/v1/chat/completions`。默认 seed 会创建一个 OpenAI-compatible Provider，并把 `gpt-4o-mini` 绑定到上游 `gpt-4o-mini`。
+
+1. 在 `.env` 中设置真实上游 Key（不要提交 `.env`）：
+
+```bash
+OPENAI_API_KEY=sk-...
+```
+
+2. 执行 migrate + seed，让 Provider 和 ModelChannel 写入数据库：
+
+```bash
+npm run prisma:generate
+npm run prisma:migrate
+npm run prisma:seed
+```
+
+3. 注册用户、登录并创建平台 API Key：
+
+```bash
+curl -X POST http://localhost:4000/api/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Demo Team","email":"demo@example.com","password":"Demo123456"}'
+
+JWT=$(curl -s -X POST http://localhost:4000/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"demo@example.com","password":"Demo123456"}' | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).jwt.accessToken')
+
+API_KEY=$(curl -s -X POST http://localhost:4000/api/api-keys \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $JWT" \
+  -d '{"name":"Local Real Upstream Test"}' | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).key')
+```
+
+Seed 创建的管理员已有余额；新注册用户如果余额为 0，需要先在数据库或管理脚本中给该用户充值/调整余额，否则网关会返回 `insufficient_balance`。本项目当前不实现真实支付。示例 SQL：
+
+```bash
+docker compose exec postgres psql -U ai_gateway -d ai_api_gateway \
+  -c "UPDATE \"User\" SET balance = 10 WHERE email = 'demo@example.com';"
+```
+
+4. 使用平台 API Key 调用 OpenAI-compatible 网关：
 
 ```bash
 curl http://localhost:4000/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $API_KEY" \
-  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello"}]}'
+  -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"Hello from AI API Gateway"}],"temperature":0.2}'
 ```
+
+`stream: true` 在本阶段会返回 OpenAI-compatible `stream_not_supported` 错误，后续阶段再实现流式转发。
 
 ### 测试无效 API Key
 
