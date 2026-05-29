@@ -7,9 +7,9 @@ AI API Gateway 是一个 Web SaaS 版 AI API 聚合网关平台骨架，目标�
 ## 技术栈
 
 - Monorepo: npm workspaces
-- Frontend: Next.js App Router + TypeScript + Tailwind CSS + shadcn/ui 风格组件
-- Backend: NestJS + TypeScript
-- Database: Prisma + PostgreSQL
+- Frontend: Next.js 14 App Router + React 18 + TypeScript + Tailwind CSS + shadcn/ui 风格组件
+- Backend: NestJS 10 + TypeScript
+- Database: Prisma 5 + PostgreSQL
 - Cache/Queue Ready: Redis
 - Deploy: Docker Compose
 
@@ -27,6 +27,8 @@ docker-compose.yml 本地容器编排
 ## 本地启动
 
 ### 1. 安装依赖
+
+建议使用 Node.js 20 LTS（与 Dockerfile 保持一致）和 npm 10+。
 
 ```bash
 npm install
@@ -116,6 +118,20 @@ npm run dev:web
 - 文档：<http://localhost:3000/docs>
 - 管理后台：<http://localhost:3000/admin>
 
+## 本地验证
+
+在提交或部署前建议执行完整验证：
+
+```bash
+npm install
+npm run prisma:generate
+npm run lint
+npm run typecheck
+npm run build
+```
+
+其中 `npm run typecheck` 会依次检查 `packages/shared`、`apps/api` 和 `apps/web`。`npm run build` 会先构建共享类型包，再构建 NestJS API 和 Next.js Web。
+
 ## API 测试流程
 
 ### 注册
@@ -182,6 +198,8 @@ curl http://localhost:4000/v1/models \
 ```
 
 ## Docker 启动
+
+Docker Compose 会读取本地 `.env`（请先执行 `cp .env.example .env`），并为 API 容器注入数据库、Redis、JWT 等必要变量。
 
 启动全部服务：
 
