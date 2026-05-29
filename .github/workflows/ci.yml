@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+env:
+  DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ai_api_gateway
+  REDIS_URL: redis://localhost:6379
+  JWT_SECRET: ci-jwt-secret
+  API_KEY_HASH_SECRET: ci-api-key-secret
+  PROVIDER_KEY_ENCRYPTION_SECRET: ci-provider-secret
+
+jobs:
+  validate:
+    name: Install, typecheck, lint, and build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
