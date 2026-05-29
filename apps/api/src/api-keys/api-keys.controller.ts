@@ -1,19 +1,37 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, UseGuards } from '@nestjs/common';
+import { ApiKeyStatus } from '@prisma/client';
+import { CurrentUser, type AuthenticatedUser } from '../auth/current-user.decorator';
+import { JwtGuard } from '../auth/jwt.guard';
+import { ApiKeysService } from './api-keys.service';
 
+@UseGuards(JwtGuard)
 @Controller('api-keys')
 export class ApiKeysController {
+  constructor(private readonly apiKeys: ApiKeysService) {}
+
   @Post()
-  create(@Body() body: Record<string, unknown>) {
-    return { id: 'key_mock', name: body.name ?? 'Default Key', key: 'ak_mock_created_once', status: 'ACTIVE' };
+  create(@CurrentUser() user: AuthenticatedUser, @Body() body: { name?: string }) {
+    return this.apiKeys.create(user.id, body.name);
   }
 
   @Get()
-  list() {
-    return [{ id: 'key_1', name: 'Production Gateway', prefix: 'ak_live_8xM2', status: 'ACTIVE' }];
+  list(@CurrentUser() user: AuthenticatedUser) {
+    return this.apiKeys.list(user.id);
+  }
+
+  @Patch(':id')
+  update(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() body: { status?: ApiKeyStatus; enabled?: boolean }) {
+    const status = typeof body.enabled === 'boolean' ? (body.enabled ? ApiKeyStatus.ACTIVE : ApiKeyStatus.DISABLED) : body.status;
+    return this.apiKeys.setStatus(user.id, id, status === ApiKeyStatus.ACTIVE ? ApiKeyStatus.ACTIVE : ApiKeyStatus.DISABLED);
   }
 
   @Patch(':id/disable')
-  disable(@Param('id') id: string) {
-    return { id, status: 'DISABLED' };
+  disable(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.apiKeys.setStatus(user.id, id, ApiKeyStatus.DISABLED);
+  }
+
+  @Delete(':id')
+  delete(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.apiKeys.delete(user.id, id);
   }
 }
