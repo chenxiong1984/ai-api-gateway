@@ -22,6 +22,8 @@ packages/shared    前后端共享类型
 prisma             Prisma schema 与 seed
 docker             PostgreSQL / Redis 配置
 docker-compose.yml 本地容器编排
+docker-compose.prod.yml 生产容器编排
+docker/nginx        Nginx 反向代理与 HTTPS 占位配置
 ```
 
 ## 本地启动
@@ -49,6 +51,8 @@ API_PORT=4000
 NEXT_PUBLIC_API_BASE_URL=http://localhost:4000
 JWT_SECRET=replace-with-a-long-random-secret
 JWT_EXPIRES_IN=7d
+API_KEY_HASH_SECRET=development-only-api-key-hash-secret
+PROVIDER_SECRET_KEY=development-only-provider-secret
 OPENAI_API_KEY=
 ```
 
@@ -72,7 +76,6 @@ npm run prisma:seed
 
 Seed 会初始化：
 
-- 管理员账号：`admin@example.com` / `Admin123456`
 - 默认用户分组：`Default`
 - 示例模型：`gpt-4o-mini`、`claude-3-5-sonnet`、`deepseek-chat`
 - 示例 Provider：`Demo OpenAI Compatible Provider`（`baseUrl=https://api.openai.com`，API Key 从 `OPENAI_API_KEY` 读取，缺失时使用 dummy）
@@ -276,18 +279,20 @@ docker compose --env-file .env up -d postgres redis
 
 ## Phase 4 管理后台配置
 
-Phase 4 增加了管理员后台。所有 `/api/admin/*` 接口都要求 JWT，并仅允许 `ADMIN` 或 `SUPER_ADMIN` 角色访问。Provider API Key 使用 `PROVIDER_SECRET_KEY`（未设置时回退至 `JWT_SECRET`）加密保存，后台仅展示脱敏值。生产环境请在本地 `.env` 中配置随机长密钥，不要提交 `.env`。
+Phase 4 增加了管理员后台。所有 `/api/admin/*` 接口都要求 JWT，并仅允许 `ADMIN` 或 `SUPER_ADMIN` 角色访问。Provider API Key 优先使用 `PROVIDER_KEY_ENCRYPTION_SECRET`（兼容 `PROVIDER_SECRET_KEY`，本地未设置时回退至 `JWT_SECRET`）加密保存，后台仅展示脱敏值。生产环境请在本地 `.env` 中配置随机长密钥，不要提交 `.env`。
 
 ### 创建管理员用户
 
-Seed 会创建本地管理员 `admin@example.com` / `Admin123456`。生产环境请立即修改密码。也可以注册用户后，通过数据库授予管理员角色：
+Seed 不再写入固定管理员密码。请通过环境变量显式创建或更新管理员：
 
 ```bash
-docker compose exec postgres psql -U ai_gateway -d ai_api_gateway \
-  -c "UPDATE \"User\" SET role = 'ADMIN' WHERE email = 'your-admin@example.com';"
+ADMIN_EMAIL=admin@example.com \
+ADMIN_PASSWORD='replace-with-a-strong-unique-password' \
+ADMIN_NAME='Administrator' \
+npm run admin:create
 ```
 
-`User.role` 支持 `USER`、`ADMIN` 和 `SUPER_ADMIN`。
+脚本要求密码至少 12 个字符。用户已存在时会更新密码、名称、状态和角色；已有 `SUPER_ADMIN` 会保留该角色，否则设置为 `ADMIN`。`User.role` 支持 `USER`、`ADMIN` 和 `SUPER_ADMIN`。
 
 ### 登录后台并配置网关
 
@@ -329,9 +334,10 @@ npm run dev:web
 ### 2. 管理员登录并配置 Provider、Model 和 Channel
 
 ```bash
+# 先按“创建管理员用户”一节创建本地管理员。
 ADMIN_JWT=$(curl -s -X POST http://localhost:4000/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"admin@example.com","password":"Admin123456"}' | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).jwt.accessToken')
+  -d '{"email":"admin@example.com","password":"your-local-admin-password"}' | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).jwt.accessToken')
 ```
 
 也可以访问 `http://localhost:3000/sign-in` 登录，然后依次打开：
@@ -404,3 +410,118 @@ curl 'http://localhost:4000/api/admin/balance-transactions?page=1&pageSize=20' \
 - 后台余额流水：`http://localhost:3000/admin/billing`
 
 用户侧 `/api/logs` 和 `/api/billing/transactions` 从 JWT 中读取当前用户 ID，不接受用于越权查询其他用户的 `userId`。所有 `/api/admin/*` 接口都要求 JWT 和管理员角色。
+
+
+## Phase 6 生产部署准备与安全加固
+
+Phase 6 增加生产 Compose、Nginx 反向代理与 HTTPS 证书路径占位、启动环境变量校验、健康检查、Redis 优先的基础限流，以及管理员初始化脚本。生产环境不会提交真实 `.env`、证书或密钥。
+
+### 启动时环境变量校验
+
+API 启动前会检查 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET`、`API_KEY_HASH_SECRET`，以及 `PROVIDER_KEY_ENCRYPTION_SECRET` 或兼容变量 `PROVIDER_SECRET_KEY` 中至少一个。缺少变量时 API 会明确列出变量名后退出，但不会打印密钥值。
+
+新创建的平台 API Key 使用 `API_KEY_HASH_SECRET` 参与 HMAC-SHA256 哈希，数据库不会保存明文 API Key。为兼容 Phase 1 - Phase 5 已创建的 Key，认证仍接受旧 SHA-256 hash；建议用户逐步重建 Key。Provider Key 使用 `PROVIDER_KEY_ENCRYPTION_SECRET`（兼容 `PROVIDER_SECRET_KEY`）加密保存，后台只展示脱敏值。请求日志只保存模型、渠道、token、费用、耗时和错误元数据，不保存完整 prompt 或平台 API Key / Provider Key。
+
+### 健康检查
+
+API 暴露以下不带 `/api` 前缀的端点：
+
+```bash
+curl http://localhost:4000/health
+curl http://localhost:4000/health/db
+curl http://localhost:4000/health/redis
+```
+
+`/health` 检查 API 进程，`/health/db` 执行轻量 `SELECT 1`，`/health/redis` 通过轻量 RESP 连接发送 `PING`。成功响应包含 `status`、ISO 时间格式的 `timestamp` 和 `services`；依赖不可用时对应端点返回 HTTP 503。
+
+### Chat Completions 基础限流
+
+`POST /v1/chat/completions` 同时按平台 API Key 和客户端 IP 做每分钟限流：
+
+```env
+RATE_LIMIT_API_KEY_RPM=60
+RATE_LIMIT_IP_RPM=120
+```
+
+计数优先写入 Redis。Redis 不可用时会记录一次不含密钥的 warning，并降级为单 API 进程内存限流；多实例部署时该降级模式不是全局限流，因此应尽快恢复 Redis。超限响应为 HTTP 429 和 OpenAI-compatible error：`type=rate_limit_error`、`code=rate_limit_exceeded`。
+
+本地测试时可以临时设为较小值，重启 API 后重复调用：
+
+```bash
+RATE_LIMIT_API_KEY_RPM=2 RATE_LIMIT_IP_RPM=3 npm run dev:api
+for i in 1 2 3; do
+  curl -i http://localhost:4000/v1/chat/completions \
+    -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $API_KEY" \
+    -d '{"model":"gpt-4o-mini","messages":[{"role":"user","content":"rate limit smoke test"}]}'
+done
+```
+
+### Ubuntu 云服务器部署步骤
+
+以下命令假设服务器已将域名 DNS A/AAAA 记录指向云服务器，并且仓库已 clone 到服务器。建议 Ubuntu 22.04 LTS 或更新版本，只从 Docker 官方文档安装 Docker Engine 和 Docker Compose plugin。
+
+1. **准备服务器并限制端口。** 防火墙仅开放 SSH（建议限制来源 IP）、HTTP `80/tcp` 和 HTTPS `443/tcp`。PostgreSQL `5432`、Redis `6379`、API `4000`、Web `3000` 不应暴露到公网。
+2. **安装 Docker / Docker Compose。** 安装完成后确认 `docker --version` 和 `docker compose version` 可用。
+3. **Clone 私有仓库并进入目录。** GitHub 仓库建议设为 private。
+4. **创建生产环境文件并替换全部占位。** Compose 插值也需要读取该文件，因此每个生产命令都带 `--env-file`：
+
+```bash
+cp .env.production.example .env.production
+chmod 600 .env.production
+# 编辑 .env.production，替换全部 replace-with-* 占位符
+```
+
+5. **仅启动持久化依赖。** PostgreSQL 和 Redis 使用 Docker named volumes：
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d postgres redis
+```
+
+6. **构建 API 并运行生产 migration、seed。** Seed 只写示例 Provider、模型、Channel 和基础设置，不创建固定密码管理员：
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml build api web
+docker compose --env-file .env.production -f docker-compose.prod.yml run --rm --entrypoint sh api -c 'cd /app && npm run prisma:migrate:deploy'
+docker compose --env-file .env.production -f docker-compose.prod.yml run --rm --entrypoint sh api -c 'cd /app && npm run prisma:seed'
+```
+
+7. **创建或更新管理员。** 在 `.env.production` 中临时设置强密码 `ADMIN_PASSWORD` 后运行：
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml run --rm --entrypoint sh api -c 'cd /app && npm run admin:create'
+```
+
+脚本不会内置生产默认密码。运行完成后可从 `.env.production` 删除 `ADMIN_PASSWORD`、`ADMIN_EMAIL` 和 `ADMIN_NAME`。
+
+8. **启动生产服务。** `web` 和 `api` 使用 Dockerfile 的 production build，Nginx 是唯一公网入口：
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d web api nginx
+```
+
+9. **配置域名 DNS。** 在 DNS 服务商控制台将域名的 A 记录指向服务器公网 IPv4；如使用 IPv6，再配置 AAAA 记录。等待解析生效后再申请证书。
+10. **配置 HTTPS。** 使用 Certbot 或云厂商证书服务取得证书，不要提交证书。将 `fullchain.pem`、`privkey.pem` 放入服务器上的 `docker/nginx/certs/`，在 `docker/nginx/default.conf` 中将 `example.com` 改为真实域名并取消 HTTPS server block 注释，然后重启 Nginx。正式对外服务前应将 HTTP 重定向到 HTTPS。
+11. **验证服务。** 将 `$DOMAIN` 设置为域名；启用证书前可临时使用 `http`：
+
+```bash
+curl https://$DOMAIN/health
+curl https://$DOMAIN/health/db
+curl https://$DOMAIN/health/redis
+curl https://$DOMAIN/v1/models -H "Authorization: Bearer $API_KEY"
+curl https://$DOMAIN/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $API_KEY" \
+  -d '{"model":"your-model-slug","messages":[{"role":"user","content":"production smoke test"}]}'
+```
+
+### 生产安全注意事项
+
+- `.env`、`.env.production`、真实证书、平台 API Key 和 Provider Key 不可提交到 Git。
+- GitHub 仓库建议改为 private，并限制生产服务器 deploy key 权限。
+- 使用密码管理器生成强且彼此独立的 `POSTGRES_PASSWORD`、`JWT_SECRET`、`API_KEY_HASH_SECRET` 和 Provider encryption secret；定期轮换密钥时应制定迁移计划。
+- 定期备份 PostgreSQL named volume 中的数据，并实际演练恢复流程。
+- 始终使用 HTTPS；正式上线前将 HTTP 重定向至 HTTPS。
+- 使用云安全组和服务器防火墙，只开放必要的 SSH、`80/tcp`、`443/tcp`，不要暴露 PostgreSQL、Redis、API 或 Web 内部端口。
+- Redis 限流降级到内存时只适合短时故障；多 API 实例应监控 `/health/redis` 并尽快恢复 Redis。
+- 本阶段仍不实现真实支付，也不接入 Stripe。

@@ -15,14 +15,17 @@
     "lint": "npm run lint -w apps/web && npm run lint -w apps/api",
     "prisma:generate": "prisma generate --schema prisma/schema.prisma",
     "prisma:migrate": "prisma migrate dev --schema prisma/schema.prisma",
+    "prisma:migrate:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
     "prisma:seed": "npx tsx prisma/seed.ts",
+    "admin:create": "npx tsx prisma/create-admin.ts",
     "typecheck": "npm run build -w packages/shared && npm run typecheck -w apps/api && npm run typecheck -w apps/web"
   },
   "devDependencies": {
     "@types/node": "^20.12.12",
     "prisma": "^5.22.0",
     "typescript": "^5.6.3",
-    "tsx": "^4.19.2"
+    "tsx": "^4.19.2",
+    "dotenv": "^16.4.5"
   },
   "prisma": {
     "seed": "npx tsx prisma/seed.ts"
