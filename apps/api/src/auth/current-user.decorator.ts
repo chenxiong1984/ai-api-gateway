@@ -6,6 +6,7 @@ export interface AuthenticatedUser {
   email: string;
   name: string | null;
   status: string;
+  role: import('@prisma/client').UserRole;
   groupId: string | null;
 }
 

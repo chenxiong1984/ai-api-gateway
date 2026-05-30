@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { compare, hash } from 'bcryptjs';
-import { UserStatus } from '@prisma/client';
+import { UserRole, UserStatus } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppJwtService } from './jwt.service';
 
@@ -15,12 +15,13 @@ interface LoginBody {
   password?: string;
 }
 
-function publicUser(user: { id: string; email: string; name: string | null; status: UserStatus; groupId: string | null; createdAt: Date }) {
+function publicUser(user: { id: string; email: string; name: string | null; status: UserStatus; role: UserRole; groupId: string | null; createdAt: Date }) {
   return {
     id: user.id,
     email: user.email,
     name: user.name,
     status: user.status,
+    role: user.role,
     groupId: user.groupId,
     createdAt: user.createdAt.toISOString()
   };
@@ -58,7 +59,7 @@ export class AuthService {
     return this.authResponse(user);
   }
 
-  private authResponse(user: { id: string; email: string; name: string | null; status: UserStatus; groupId: string | null; createdAt: Date }) {
+  private authResponse(user: { id: string; email: string; name: string | null; status: UserStatus; role: UserRole; groupId: string | null; createdAt: Date }) {
     return {
       user: publicUser(user),
       jwt: {

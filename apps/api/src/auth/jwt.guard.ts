@@ -22,6 +22,7 @@ export class JwtGuard implements CanActivate {
       email: user.email,
       name: user.name,
       status: user.status,
+      role: user.role,
       groupId: user.groupId
     };
     return true;

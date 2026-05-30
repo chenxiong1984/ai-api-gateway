@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { hash } from 'bcryptjs';
+import { encryptProviderSecret } from '../apps/api/src/common/crypto';
 
 const prisma = new PrismaClient();
 
@@ -24,9 +25,9 @@ async function main() {
   });
 
   const providers = [
-    { name: 'Demo OpenAI Compatible Provider', baseUrl: 'https://api.openai.com', apiKey: process.env.OPENAI_API_KEY || 'dummy', status: 'ACTIVE' as const, priority: 1, timeoutMs: 30000 },
-    { name: 'Anthropic', baseUrl: 'https://api.anthropic.com', apiKey: 'dummy', status: 'DISABLED' as const, priority: 100, timeoutMs: 30000 },
-    { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com', apiKey: 'dummy', status: 'DISABLED' as const, priority: 100, timeoutMs: 30000 }
+    { name: 'Demo OpenAI Compatible Provider', baseUrl: 'https://api.openai.com', apiKey: encryptProviderSecret(process.env.OPENAI_API_KEY || 'dummy'), status: 'ACTIVE' as const, priority: 1, timeoutMs: 30000 },
+    { name: 'Anthropic', baseUrl: 'https://api.anthropic.com', apiKey: encryptProviderSecret('dummy'), status: 'DISABLED' as const, priority: 100, timeoutMs: 30000 },
+    { name: 'DeepSeek', baseUrl: 'https://api.deepseek.com', apiKey: encryptProviderSecret('dummy'), status: 'DISABLED' as const, priority: 100, timeoutMs: 30000 }
   ];
 
   for (const provider of providers) {
@@ -44,6 +45,8 @@ async function main() {
       where: { slug: item.slug },
       update: {
         name: item.name,
+        displayName: item.name,
+        providerName: item.provider,
         description: item.description,
         contextLength: item.contextLength,
         inputPricePer1M: item.inputPricePer1M,
@@ -54,6 +57,8 @@ async function main() {
       create: {
         slug: item.slug,
         name: item.name,
+        displayName: item.name,
+        providerName: item.provider,
         description: item.description,
         contextLength: item.contextLength,
         inputPricePer1M: item.inputPricePer1M,

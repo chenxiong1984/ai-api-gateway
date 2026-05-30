@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ApiKeyStatus, ModelChannelStatus, ModelStatus, Prisma, ProviderStatus, RequestStatus, UserStatus } from '@prisma/client';
 import type { OpenAIChatCompletionRequest } from '@ai-api-gateway/shared';
-import { sha256 } from '../common/crypto';
+import { decryptProviderSecret, sha256 } from '../common/crypto';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface GatewayPrincipal {
@@ -109,7 +109,7 @@ export class GatewayService {
       return this.failAndLog({ principal, requestId, started, modelSlug, modelId: model.id, code: 'provider_not_found', message: `No active provider is configured for model '${modelSlug}'.`, httpStatus: 404 });
     }
 
-    const upstreamApiKey = channel.provider.apiKey?.trim();
+    const upstreamApiKey = channel.provider.apiKey ? decryptProviderSecret(channel.provider.apiKey).trim() : '';
     if (!upstreamApiKey) {
       return this.failAndLog({ principal, requestId, started, modelSlug, modelId: model.id, channelId: channel.id, providerId: channel.providerId, code: 'provider_not_found', message: `Provider '${channel.provider.name}' does not have an API key configured.`, httpStatus: 404 });
     }

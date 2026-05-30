@@ -1,0 +1,5 @@
+import { Button } from '@/components/ui/button';
+export const inputClass = 'w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-cyan-300/50';
+export function Field({ label, children }: { label: string; children: React.ReactNode }) { return <label className="space-y-1 text-xs text-slate-400"><span>{label}</span>{children}</label>; }
+export function StatusBadge({ status }: { status: string }) { return <span className={`rounded-full px-2 py-1 text-xs ${status === 'ACTIVE' ? 'bg-emerald-400/10 text-emerald-200' : 'bg-slate-400/10 text-slate-300'}`}>{status}</span>; }
+export function Actions({ onEdit, onToggle, onDelete, active }: { onEdit(): void; onToggle(): void; onDelete(): void; active: boolean }) { return <div className="flex gap-2"><Button size="sm" variant="secondary" onClick={onEdit}>编辑</Button><Button size="sm" variant="secondary" onClick={onToggle}>{active ? '禁用' : '启用'}</Button><Button size="sm" variant="destructive" onClick={onDelete}>删除</Button></div>; }

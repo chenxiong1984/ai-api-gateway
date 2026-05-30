@@ -3,10 +3,11 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { AppJwtService } from './jwt.service';
 import { JwtGuard } from './jwt.guard';
+import { AdminGuard } from './admin.guard';
 
 @Module({
   controllers: [AuthController],
-  providers: [AuthService, AppJwtService, JwtGuard],
-  exports: [AppJwtService, JwtGuard]
+  providers: [AuthService, AppJwtService, JwtGuard, AdminGuard],
+  exports: [AppJwtService, JwtGuard, AdminGuard]
 })
 export class AuthModule {}

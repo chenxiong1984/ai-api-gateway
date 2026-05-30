@@ -15,6 +15,7 @@ enum UserStatus {
 enum UserRole {
   USER
   ADMIN
+  SUPER_ADMIN
 }
 
 enum ApiKeyStatus {
@@ -114,6 +115,7 @@ model Provider {
   status      ProviderStatus @default(ACTIVE)
   priority    Int            @default(100)
   timeoutMs   Int            @default(30000)
+  maxRetries  Int            @default(0)
   channels    ModelChannel[]
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
@@ -126,10 +128,14 @@ model AiModel {
   id                 String         @id @default(cuid())
   slug               String         @unique
   name               String
+  displayName        String
+  providerName       String
   description        String?
   contextLength      Int
   inputPricePer1M    Decimal        @db.Decimal(12, 6)
   outputPricePer1M   Decimal        @db.Decimal(12, 6)
+  cachedInputPricePer1M Decimal?     @db.Decimal(12, 6)
+  sortOrder          Int            @default(100)
   capabilities       String[]
   status             ModelStatus    @default(ACTIVE)
   channels           ModelChannel[]
@@ -138,6 +144,7 @@ model AiModel {
   updatedAt          DateTime       @updatedAt
 
   @@index([status])
+  @@index([sortOrder])
 }
 
 model ModelChannel {
