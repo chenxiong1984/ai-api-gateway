@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ApiKeyStatus } from '@prisma/client';
-import { createLiveApiKey, sha256 } from '../common/crypto';
+import { apiKeyHash, createLiveApiKey } from '../common/crypto';
 import { PrismaService } from '../prisma/prisma.service';
 
 function serializeKey(key: { id: string; name: string; keyPrefix: string; status: ApiKeyStatus; lastUsedAt: Date | null; createdAt: Date; updatedAt: Date }) {
@@ -25,7 +25,7 @@ export class ApiKeysService {
       data: {
         userId,
         name: name?.trim() || 'Default API Key',
-        keyHash: sha256(plainKey),
+        keyHash: apiKeyHash(plainKey),
         keyPrefix: `${plainKey.slice(0, 16)}...`
       }
     });

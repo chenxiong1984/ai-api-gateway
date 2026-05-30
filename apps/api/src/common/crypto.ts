@@ -1,7 +1,11 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'crypto';
 
 export function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
+}
+
+export function apiKeyHash(value: string): string {
+  return createHmac('sha256', process.env.API_KEY_HASH_SECRET || 'development-only-api-key-hash-secret').update(value).digest('hex');
 }
 
 export function createLiveApiKey(): string {
@@ -9,7 +13,7 @@ export function createLiveApiKey(): string {
 }
 
 function providerSecretKey(): Buffer {
-  return createHash('sha256').update(process.env.PROVIDER_SECRET_KEY || process.env.JWT_SECRET || 'development-only-provider-secret').digest();
+  return createHash('sha256').update(process.env.PROVIDER_KEY_ENCRYPTION_SECRET || process.env.PROVIDER_SECRET_KEY || process.env.JWT_SECRET || 'development-only-provider-secret').digest();
 }
 
 export function encryptProviderSecret(value: string): string {

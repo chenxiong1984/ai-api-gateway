@@ -10,3 +10,6 @@ coverage
 prisma/generated
 
 *.tsbuildinfo
+.env.production
+docker/nginx/certs/*
+!docker/nginx/certs/.gitkeep

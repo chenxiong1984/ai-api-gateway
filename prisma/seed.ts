@@ -1,28 +1,18 @@
+import 'dotenv/config';
 import { PrismaClient } from '@prisma/client';
-import { hash } from 'bcryptjs';
 import { encryptProviderSecret } from '../apps/api/src/common/crypto';
 
 const prisma = new PrismaClient();
 
 async function main() {
-  const group = await prisma.userGroup.upsert({
+  await prisma.userGroup.upsert({
     where: { name: 'Default' },
     update: { description: 'Default user group', rateLimit: 60, discount: '1.0' },
     create: { name: 'Default', description: 'Default user group', rateLimit: 60, discount: '1.0' }
   });
 
-  await prisma.user.upsert({
-    where: { email: 'admin@example.com' },
-    update: { name: 'Admin', role: 'ADMIN', status: 'ACTIVE', groupId: group.id },
-    create: {
-      email: 'admin@example.com',
-      name: 'Admin',
-      role: 'ADMIN',
-      passwordHash: await hash('Admin123456', 12),
-      balance: '1000',
-      groupId: group.id
-    }
-  });
+  // Create production administrators explicitly with `npm run admin:create`.
+
 
   const providers = [
     { name: 'Demo OpenAI Compatible Provider', baseUrl: 'https://api.openai.com', apiKey: encryptProviderSecret(process.env.OPENAI_API_KEY || 'dummy'), status: 'ACTIVE' as const, priority: 1, timeoutMs: 30000 },

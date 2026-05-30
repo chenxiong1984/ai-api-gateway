@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ApiKeyStatus, ModelChannelStatus, ModelStatus, Prisma, ProviderStatus, RequestStatus, UserStatus } from '@prisma/client';
 import type { OpenAIChatCompletionRequest } from '@ai-api-gateway/shared';
-import { decryptProviderSecret, sha256 } from '../common/crypto';
+import { apiKeyHash, decryptProviderSecret, sha256 } from '../common/crypto';
 import { PrismaService } from '../prisma/prisma.service';
 
 export interface GatewayPrincipal {
@@ -38,8 +38,8 @@ export class GatewayService {
   constructor(private readonly prisma: PrismaService) {}
 
   async authenticate(plainKey: string): Promise<GatewayAuthResult> {
-    const apiKey = await this.prisma.apiKey.findUnique({
-      where: { keyHash: sha256(plainKey) },
+    const apiKey = await this.prisma.apiKey.findFirst({
+      where: { keyHash: { in: [apiKeyHash(plainKey), sha256(plainKey)] } },
       include: { user: true }
     });
 
@@ -209,6 +209,10 @@ export class GatewayService {
 
   missingApiKeyError(): GatewayError {
     return this.error('Missing API key. Provide Authorization: Bearer sk-live-...', 'invalid_api_key', 401);
+  }
+
+  rateLimitError(): GatewayError {
+    return this.error('Rate limit exceeded. Please retry later.', 'rate_limit_exceeded', 429, 'rate_limit_error');
   }
 
   internalServerError(): GatewayError {
