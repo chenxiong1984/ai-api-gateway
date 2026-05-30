@@ -44,3 +44,20 @@ export const adminApi = {
   saveChannel: (body: Record<string, unknown>, id?: string) => apiFetch<AdminChannel>(`/api/admin/model-channels${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body: JSON.stringify(body) }),
   deleteChannel: (id: string) => apiFetch<AdminChannel>(`/api/admin/model-channels/${id}`, { method: 'DELETE' })
 };
+
+
+export interface Pagination { page: number; pageSize: number; total: number }
+export interface AdminUser { id:string; email:string; name:string|null; role:AdminRole; status:'ACTIVE'|'DISABLED'; balance:string; createdAt:string; updatedAt:string }
+export interface RequestLog { requestId:string; userEmail?:string|null; modelSlug:string|null; provider?:string|null; channel?:string|null; status:'SUCCESS'|'FAILED'; httpStatus:number; inputTokens:number; outputTokens:number; totalTokens:number; cost:string; latencyMs:number; errorCode:string|null; createdAt:string }
+export interface BalanceTransaction { id:string; userId:string; userEmail?:string; type:'RECHARGE'|'REFUND'|'ADJUSTMENT'|'CONSUME'; amount:string; balanceAfter:string; description:string|null; createdAt:string }
+export interface Page<T> { items:T[]; pagination:Pagination }
+export const operationsApi = {
+  users: (query='') => apiFetch<Page<AdminUser>>(`/api/admin/users${query}`),
+  saveUser: (id:string, body:Record<string,unknown>) => apiFetch<AdminUser>(`/api/admin/users/${id}`, {method:'PATCH',body:JSON.stringify(body)}),
+  adjustBalance: (id:string, body:Record<string,unknown>) => apiFetch<{balance:string}>(`/api/admin/users/${id}/balance-adjustments`, {method:'POST',body:JSON.stringify(body)}),
+  adminLogs: (query='') => apiFetch<Page<RequestLog>>(`/api/admin/request-logs${query}`),
+  adminTransactions: (query='') => apiFetch<Page<BalanceTransaction>>(`/api/admin/balance-transactions${query}`),
+  logSummary: () => apiFetch<{todayRequests:number;todayCost:string}>('/api/logs/summary'),
+  logs: (query='') => apiFetch<Page<RequestLog>>(`/api/logs${query}`),
+  transactions: (query='') => apiFetch<Page<BalanceTransaction>>(`/api/billing/transactions${query}`)
+};

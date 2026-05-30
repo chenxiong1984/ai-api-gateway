@@ -1,7 +1,10 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser, type AuthenticatedUser } from '../auth/current-user.decorator';
 import { JwtGuard } from '../auth/jwt.guard';
 import { PrismaService } from '../prisma/prisma.service';
+
+const pageValue = (value?: string) => Math.max(1, Number.parseInt(value ?? '1', 10) || 1);
+const pageSizeValue = (value?: string) => Math.min(100, Math.max(1, Number.parseInt(value ?? '20', 10) || 20));
 
 @UseGuards(JwtGuard)
 @Controller('billing')
@@ -15,15 +18,14 @@ export class BillingController {
   }
 
   @Get('transactions')
-  async transactions(@CurrentUser() user: AuthenticatedUser) {
-    const rows = await this.prisma.balanceTransaction.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'desc' }, take: 100 });
-    return rows.map((item) => ({
-      id: item.id,
-      type: item.type,
-      amount: item.amount.toString(),
-      balanceAfter: item.balanceAfter.toString(),
-      description: item.description,
-      createdAt: item.createdAt.toISOString()
-    }));
+  async transactions(@CurrentUser() user: AuthenticatedUser, @Query('page') pageQuery?: string, @Query('pageSize') pageSizeQuery?: string) {
+    const page = pageValue(pageQuery);
+    const pageSize = pageSizeValue(pageSizeQuery);
+    const where = { userId: user.id };
+    const [items, total] = await this.prisma.$transaction([
+      this.prisma.balanceTransaction.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }),
+      this.prisma.balanceTransaction.count({ where })
+    ]);
+    return { items: items.map((item) => ({ ...item, amount: item.amount.toString(), balanceAfter: item.balanceAfter.toString(), createdAt: item.createdAt.toISOString() })), pagination: { page, pageSize, total } };
   }
 }
