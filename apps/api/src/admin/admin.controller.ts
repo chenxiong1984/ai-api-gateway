@@ -1,6 +1,7 @@
-import { BadRequestException, Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post, UseGuards } from '@nestjs/common';
-import { ModelChannelStatus, ModelStatus, Prisma, ProviderStatus } from '@prisma/client';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { BalanceTransactionType, ModelChannelStatus, ModelStatus, Prisma, ProviderStatus, RequestStatus, UserRole, UserStatus } from '@prisma/client';
 import { AdminGuard } from '../auth/admin.guard';
+import { CurrentUser, type AuthenticatedUser } from '../auth/current-user.decorator';
 import { JwtGuard } from '../auth/jwt.guard';
 import { encryptProviderSecret, maskProviderSecret } from '../common/crypto';
 import { PrismaService } from '../prisma/prisma.service';
@@ -31,6 +32,68 @@ export class AdminController {
 
   @Get()
   overview() { return { modules: ['models', 'providers', 'channels', 'logs', 'users', 'billing'], status: 'ready' }; }
+
+  @Get('users')
+  async users(@Query() query: Record<string, string | undefined>) {
+    const { page, pageSize } = this.pagination(query);
+    const where: Prisma.UserWhereInput = { email: query.email ? { contains: query.email, mode: 'insensitive' } : undefined, role: query.role ? status(query.role, Object.values(UserRole)) : undefined, status: query.status ? status(query.status, Object.values(UserStatus)) : undefined };
+    const [items, total] = await this.prisma.$transaction([this.prisma.user.findMany({ where, orderBy: { createdAt: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }), this.prisma.user.count({ where })]);
+    return { items: items.map(this.user), pagination: { page, pageSize, total } };
+  }
+
+  @Get('users/:id')
+  async getUser(@Param('id') id: string) { return this.user(await this.requireUser(id)); }
+
+  @Patch('users/:id')
+  async updateUser(@CurrentUser() admin: AuthenticatedUser, @Param('id') id: string, @Body() body: RecordBody) {
+    const target = await this.requireUser(id);
+    const role = body.role === undefined ? undefined : status(body.role, Object.values(UserRole));
+    if (admin.id === target.id && role === UserRole.USER) throw new ForbiddenException('Administrators cannot demote themselves to USER');
+    const userStatus = body.status === undefined ? undefined : status(body.status, Object.values(UserStatus));
+    const name = body.name === undefined ? undefined : asString(body.name, 'name');
+    return this.user(await this.prisma.user.update({ where: { id }, data: { role, status: userStatus, name } }));
+  }
+
+  @Post('users/:id/balance-adjustments')
+  async adjustBalance(@CurrentUser() admin: AuthenticatedUser, @Param('id') id: string, @Body() body: RecordBody) {
+    await this.requireUser(id);
+    const amountText = asString(body.amount, 'amount')!;
+    if (!/^[+-]?\d+(?:\.\d+)?$/.test(amountText)) throw new BadRequestException('amount must be a decimal');
+    const amount = new Prisma.Decimal(amountText);
+    if (!amount.isFinite() || amount.isZero()) throw new BadRequestException('amount must be a non-zero decimal');
+    const type = status(body.type, Object.values(BalanceTransactionType));
+    const description = asString(body.description, 'description', false);
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ balance: Prisma.Decimal }>>`SELECT balance FROM "User" WHERE id = ${id} FOR UPDATE`;
+      if (!rows[0]) throw new NotFoundException('User not found');
+      const balance = new Prisma.Decimal(rows[0].balance).plus(amount);
+      if (balance.isNegative()) throw new BadRequestException('Balance cannot be negative');
+      await tx.user.update({ where: { id }, data: { balance } });
+      const transaction = await tx.balanceTransaction.create({ data: { userId: id, type, amount, balanceAfter: balance, description } });
+      await tx.adminOperationLog.create({ data: { adminUserId: admin.id, action: 'BALANCE_ADJUSTMENT', resource: `User:${id}`, detail: { transactionId: transaction.id, type, amount: amount.toString(), balanceAfter: balance.toString(), description } } });
+      return { userId: id, balance: balance.toString(), transaction: { ...transaction, amount: transaction.amount.toString(), balanceAfter: transaction.balanceAfter.toString(), createdAt: transaction.createdAt.toISOString() } };
+    });
+  }
+
+  @Get('request-logs')
+  async requestLogs(@Query() query: Record<string, string | undefined>) {
+    const { page, pageSize } = this.pagination(query);
+    const where: Prisma.RequestLogWhereInput = { userId: query.userId || undefined, apiKeyId: query.apiKeyId || undefined, modelSlug: query.modelSlug || undefined, status: query.status ? status(query.status, Object.values(RequestStatus)) : undefined, createdAt: this.dateRange(query) };
+    const [items, total] = await this.prisma.$transaction([this.prisma.requestLog.findMany({ where, include: { user: { select: { email: true } }, apiKey: { select: { name: true, keyPrefix: true } } }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }), this.prisma.requestLog.count({ where })]);
+    const providerIds = [...new Set(items.map((item) => item.providerId).filter((id): id is string => Boolean(id)))];
+    const channelIds = [...new Set(items.map((item) => item.channelId).filter((id): id is string => Boolean(id)))];
+    const [providers, channels] = await Promise.all([this.prisma.provider.findMany({ where: { id: { in: providerIds } }, select: { id: true, name: true } }), this.prisma.modelChannel.findMany({ where: { id: { in: channelIds } }, select: { id: true, upstreamModelName: true } })]);
+    const providerNames = new Map(providers.map((item) => [item.id, item.name])); const channelNames = new Map(channels.map((item) => [item.id, item.upstreamModelName]));
+    return { items: items.map((item) => ({ requestId: item.requestId, userEmail: item.user?.email ?? null, apiKey: item.apiKey ? { id: item.apiKeyId, name: item.apiKey.name, prefix: item.apiKey.keyPrefix } : null, modelSlug: item.modelSlug, provider: item.providerId ? providerNames.get(item.providerId) ?? item.providerId : null, channel: item.channelId ? channelNames.get(item.channelId) ?? item.channelId : null, status: item.status, httpStatus: item.httpStatus, inputTokens: item.inputTokens, outputTokens: item.outputTokens, totalTokens: item.totalTokens, cost: item.cost.toString(), latencyMs: item.latencyMs, errorCode: item.errorCode, createdAt: item.createdAt.toISOString() })), pagination: { page, pageSize, total } };
+  }
+
+  @Get('balance-transactions')
+  async balanceTransactions(@Query() query: Record<string, string | undefined>) {
+    const { page, pageSize } = this.pagination(query);
+    const where: Prisma.BalanceTransactionWhereInput = { userId: query.userId || undefined, type: query.type ? status(query.type, Object.values(BalanceTransactionType)) : undefined, createdAt: this.dateRange(query) };
+    const [items, total] = await this.prisma.$transaction([this.prisma.balanceTransaction.findMany({ where, include: { user: { select: { email: true } } }, orderBy: { createdAt: 'desc' }, skip: (page - 1) * pageSize, take: pageSize }), this.prisma.balanceTransaction.count({ where })]);
+    return { items: items.map((item) => ({ id: item.id, userId: item.userId, userEmail: item.user.email, type: item.type, amount: item.amount.toString(), balanceAfter: item.balanceAfter.toString(), description: item.description, createdAt: item.createdAt.toISOString() })), pagination: { page, pageSize, total } };
+  }
 
   @Get('providers')
   async providers() { return (await this.prisma.provider.findMany({ orderBy: [{ priority: 'asc' }, { name: 'asc' }] })).map(this.provider); }
@@ -122,6 +185,10 @@ export class AdminController {
     const channelStatus = patch ? (body.status === undefined ? undefined : status(body.status, Object.values(ModelChannelStatus))) : status(body.status, Object.values(ModelChannelStatus), ModelChannelStatus.ACTIVE);
     return { modelId: asString(body.modelId, 'modelId', required), providerId: asString(body.providerId, 'providerId', required), upstreamModelName, providerModelId: upstreamModelName, priority: patch && body.priority === undefined ? undefined : asNumber(body.priority, 'priority', 100), weight: patch && body.weight === undefined ? undefined : asNumber(body.weight, 'weight', 100), status: channelStatus, enabled: channelStatus === undefined ? undefined : channelStatus === ModelChannelStatus.ACTIVE };
   }
+  private user = (item: { id: string; email: string; name: string | null; role: UserRole; status: UserStatus; balance: Prisma.Decimal; createdAt: Date; updatedAt: Date }) => ({ id: item.id, email: item.email, name: item.name, role: item.role, status: item.status, balance: item.balance.toString(), createdAt: item.createdAt.toISOString(), updatedAt: item.updatedAt.toISOString() });
+  private pagination(query: Record<string, string | undefined>) { return { page: Math.max(1, Number.parseInt(query.page ?? '1', 10) || 1), pageSize: Math.min(100, Math.max(1, Number.parseInt(query.pageSize ?? '20', 10) || 20)) }; }
+  private dateRange(query: Record<string, string | undefined>) { const parse = (value?: string) => { if (!value) return undefined; const date = new Date(value); if (Number.isNaN(date.getTime())) throw new BadRequestException('Dates must use a valid ISO 8601 format'); return date; }; const range = { gte: parse(query.startDate), lte: parse(query.endDate) }; return range.gte || range.lte ? range : undefined; }
+  private async requireUser(id: string) { const item = await this.prisma.user.findUnique({ where: { id } }); if (!item) throw new NotFoundException('User not found'); return item; }
   private async requireProvider(id: string) { const item = await this.prisma.provider.findUnique({ where: { id } }); if (!item) throw new NotFoundException('Provider not found'); return item; }
   private async requireModel(id: string) { const item = await this.prisma.aiModel.findUnique({ where: { id } }); if (!item) throw new NotFoundException('Model not found'); return item; }
 }

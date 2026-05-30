@@ -272,7 +272,7 @@ docker compose --env-file .env up -d postgres redis
 ## 暂不实现
 
 - 不实现真实支付
-- 不做真实扣费
+- 不接入真实支付渠道；网关请求仍按 token 成本扣减站内余额并记录消费流水
 
 ## Phase 4 管理后台配置
 
@@ -308,3 +308,99 @@ curl http://localhost:4000/v1/chat/completions \
 ```
 
 确保该模型、Provider 和 Channel 均为 `ACTIVE`，且用户余额大于 0。本阶段仍只选择第一个可用渠道，不实现多渠道 fallback。
+
+## Phase 5 最小运营闭环端到端测试
+
+Phase 5 增加管理员用户管理、人工余额调整、全站请求日志、全站余额流水，以及用户侧真实日志和流水页面。以下流程不接入真实支付；测试充值通过管理员 API 完成。
+
+### 1. 初始化数据库并启动服务
+
+```bash
+cp .env.example .env
+npm install
+npm run prisma:generate
+npm run prisma:migrate
+npm run prisma:seed
+npm run dev:api
+# 另一个终端
+npm run dev:web
+```
+
+### 2. 管理员登录并配置 Provider、Model 和 Channel
+
+```bash
+ADMIN_JWT=$(curl -s -X POST http://localhost:4000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.com","password":"Admin123456"}' | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).jwt.accessToken')
+```
+
+也可以访问 `http://localhost:3000/sign-in` 登录，然后依次打开：
+
+1. `http://localhost:3000/admin/providers`：新增 Provider。填写 OpenAI-compatible Base URL 和本地测试 Key；Key 保存后只显示脱敏值。
+2. `http://localhost:3000/admin/models`：新增模型，记录其 slug，例如 `local-chat`。
+3. `http://localhost:3000/admin/channels`：将模型绑定到 Provider，填写上游模型名。
+
+### 3. 注册普通用户并由管理员充值
+
+```bash
+curl -X POST http://localhost:4000/api/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Phase 5 User","email":"phase5@example.com","password":"Demo123456"}'
+
+USER_JWT=$(curl -s -X POST http://localhost:4000/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"phase5@example.com","password":"Demo123456"}' | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).jwt.accessToken')
+
+USER_ID=$(curl -s 'http://localhost:4000/api/admin/users?email=phase5@example.com' \
+  -H "Authorization: Bearer $ADMIN_JWT" | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).items[0].id')
+
+curl -X POST "http://localhost:4000/api/admin/users/$USER_ID/balance-adjustments" \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ADMIN_JWT" \
+  -d '{"amount":"10.000000","type":"RECHARGE","description":"Phase 5 manual recharge"}'
+```
+
+后台页面也可以在 `http://localhost:3000/admin/users` 搜索用户并点击“调整余额”。
+
+### 4. 创建平台 API Key 并调用网关
+
+```bash
+API_KEY=$(curl -s -X POST http://localhost:4000/api/api-keys \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $USER_JWT" \
+  -d '{"name":"Phase 5 E2E"}' | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).key')
+
+curl http://localhost:4000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $API_KEY" \
+  -d '{"model":"local-chat","messages":[{"role":"user","content":"Hello from Phase 5"}]}'
+```
+
+将 `local-chat` 替换为后台创建的模型 slug。项目仍不支持 `stream: true`。
+
+### 5. 查看日志和余额流水
+
+```bash
+curl 'http://localhost:4000/api/logs?page=1&pageSize=20' \
+  -H "Authorization: Bearer $USER_JWT"
+
+curl 'http://localhost:4000/api/billing/transactions?page=1&pageSize=20' \
+  -H "Authorization: Bearer $USER_JWT"
+
+curl 'http://localhost:4000/api/admin/request-logs?page=1&pageSize=20' \
+  -H "Authorization: Bearer $ADMIN_JWT"
+
+curl 'http://localhost:4000/api/admin/balance-transactions?page=1&pageSize=20' \
+  -H "Authorization: Bearer $ADMIN_JWT"
+```
+
+浏览器页面：
+
+- 用户控制台：`http://localhost:3000/dashboard`
+- 用户请求日志：`http://localhost:3000/dashboard/logs`
+- 用户余额流水：`http://localhost:3000/dashboard/billing`
+- 后台用户管理：`http://localhost:3000/admin/users`
+- 后台请求日志：`http://localhost:3000/admin/logs`
+- 后台余额流水：`http://localhost:3000/admin/billing`
+
+用户侧 `/api/logs` 和 `/api/billing/transactions` 从 JWT 中读取当前用户 ID，不接受用于越权查询其他用户的 `userId`。所有 `/api/admin/*` 接口都要求 JWT 和管理员角色。
