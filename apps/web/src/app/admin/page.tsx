@@ -1,16 +1,2 @@
-import Link from 'next/link';
-import { Activity, CreditCard, Database, Server, Users } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { SiteShell } from '@/components/site-shell';
-
-const entries = [
-  { title: '用户管理入口', icon: Users },
-  { title: '模型管理入口', icon: Database },
-  { title: '供应商管理入口', icon: Server },
-  { title: '请求日志入口', icon: Activity },
-  { title: '充值管理入口', icon: CreditCard }
-];
-
-export default function AdminPage() {
-  return <SiteShell><section className="mx-auto max-w-7xl px-4 py-14"><h1 className="text-4xl font-semibold">管理后台</h1><p className="mt-3 text-slate-400">后台能力占位，后续接入权限、配置和审计。</p><div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">{entries.map(({ title, icon: Icon }) => <Link key={title} href="#"><Card className="transition hover:border-cyan-300/40 hover:bg-white/[0.07]"><CardHeader><Icon className="mb-4 h-7 w-7 text-cyan-300" /><CardTitle>{title}</CardTitle></CardHeader><CardContent className="text-slate-400">进入 {title.replace('入口', '')} 模块（占位）。</CardContent></Card></Link>)}</div></section></SiteShell>;
-}
+import Link from 'next/link'; import { Activity, CreditCard, Database, RadioTower, Server, Users } from 'lucide-react'; import { AdminAccess } from '@/components/admin/admin-access'; import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'; import { SiteShell } from '@/components/site-shell';
+const entries=[{title:'Models',description:'AI 模型与计费配置',href:'/admin/models',icon:Database},{title:'Providers',description:'上游服务与密钥管理',href:'/admin/providers',icon:Server},{title:'Channels',description:'模型路由渠道绑定',href:'/admin/channels',icon:RadioTower},{title:'Logs',description:'请求日志（现有模块）',href:'/dashboard/logs',icon:Activity},{title:'Users',description:'用户管理（后续扩展）',href:'#',icon:Users},{title:'Billing',description:'账单管理（后续扩展）',href:'#',icon:CreditCard}];export default function AdminPage(){return <SiteShell><AdminAccess><section className="mx-auto max-w-7xl px-4 py-14"><h1 className="text-4xl font-semibold">管理后台</h1><p className="mt-3 text-slate-400">配置网关模型、上游供应商与渠道路由。</p><div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">{entries.map(({title,description,href,icon:Icon})=><Link key={title} href={href}><Card className="transition hover:border-cyan-300/40 hover:bg-white/[0.07]"><CardHeader><Icon className="mb-4 h-7 w-7 text-cyan-300"/><CardTitle>{title}</CardTitle></CardHeader><CardContent className="text-slate-400">{description}</CardContent></Card></Link>)}</div></section></AdminAccess></SiteShell>}

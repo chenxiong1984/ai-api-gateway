@@ -259,7 +259,7 @@ docker compose --env-file .env up --build
 docker compose --env-file .env up -d postgres redis
 ```
 
-## Phase 2 已完成能力
+## 已完成能力（Phase 2 - Phase 4）
 
 - Prisma 数据模型、索引与 seed 初始化
 - 用户注册、登录、JWT access token、当前用户接口
@@ -271,6 +271,40 @@ docker compose --env-file .env up -d postgres redis
 
 ## 暂不实现
 
-- 不接真实上游 AI API
 - 不实现真实支付
 - 不做真实扣费
+
+## Phase 4 管理后台配置
+
+Phase 4 增加了管理员后台。所有 `/api/admin/*` 接口都要求 JWT，并仅允许 `ADMIN` 或 `SUPER_ADMIN` 角色访问。Provider API Key 使用 `PROVIDER_SECRET_KEY`（未设置时回退至 `JWT_SECRET`）加密保存，后台仅展示脱敏值。生产环境请在本地 `.env` 中配置随机长密钥，不要提交 `.env`。
+
+### 创建管理员用户
+
+Seed 会创建本地管理员 `admin@example.com` / `Admin123456`。生产环境请立即修改密码。也可以注册用户后，通过数据库授予管理员角色：
+
+```bash
+docker compose exec postgres psql -U ai_gateway -d ai_api_gateway \
+  -c "UPDATE \"User\" SET role = 'ADMIN' WHERE email = 'your-admin@example.com';"
+```
+
+`User.role` 支持 `USER`、`ADMIN` 和 `SUPER_ADMIN`。
+
+### 登录后台并配置网关
+
+1. 启动 API 与 Web，访问 `http://localhost:3000/sign-in`，使用管理员账号登录。
+2. 访问 `http://localhost:3000/admin/providers`，新增 Provider，填写名称、上游 Base URL 和真实 API Key。Key 保存后仅显示脱敏值；编辑时 Key 留空不会覆盖原值。
+3. 访问 `http://localhost:3000/admin/models`，新增模型。`slug` 是网关调用时的模型名，输入和输出价格均按每 1M tokens 填写。
+4. 访问 `http://localhost:3000/admin/channels`，选择模型与 Provider，填写上游模型名并保存。网关会按 `priority` 升序选择第一个 `ACTIVE` channel。
+
+### 使用后台配置的 Channel 测试 Chat Completions
+
+先按上文登录并创建平台 API Key，然后调用：
+
+```bash
+curl http://localhost:4000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $API_KEY" \
+  -d '{"model":"your-model-slug","messages":[{"role":"user","content":"Hello from the admin-configured channel"}]}'
+```
+
+确保该模型、Provider 和 Channel 均为 `ACTIVE`，且用户余额大于 0。本阶段仍只选择第一个可用渠道，不实现多渠道 fallback。
