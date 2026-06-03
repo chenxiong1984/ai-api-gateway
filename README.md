@@ -525,3 +525,142 @@ curl https://$DOMAIN/v1/chat/completions \
 - 使用云安全组和服务器防火墙，只开放必要的 SSH、`80/tcp`、`443/tcp`，不要暴露 PostgreSQL、Redis、API 或 Web 内部端口。
 - Redis 限流降级到内存时只适合短时故障；多 API 实例应监控 `/health/redis` 并尽快恢复 Redis。
 - 本阶段仍不实现真实支付，也不接入 Stripe。
+
+## Phase 7 上线前验收清单
+
+部署生产环境后，请按以下清单逐项确认。面向云服务器的完整逐步说明见 [`docs/DEPLOYMENT_CHECKLIST.md`](docs/DEPLOYMENT_CHECKLIST.md)。
+
+- [ ] 将 GitHub 仓库改为 **Private**，限制生产服务器 deploy key 权限。
+- [ ] 从 `.env.production.example` 创建服务器上的 `.env.production`，替换所有占位符并执行 `chmod 600 .env.production`。
+- [ ] 确认 `.env`、`.env.production`、真实 Provider Key 和平台 API Key 没有提交到 Git。
+- [ ] 启动 PostgreSQL、Redis、API、Web 和 Nginx，并确认容器处于运行状态。
+- [ ] 运行生产 migration。
+- [ ] 使用环境变量创建管理员，不要把真实管理员密码写进脚本或提交到 Git。
+- [ ] 登录后台。
+- [ ] 新增或检查 Provider，并填写真实 OpenAI-compatible 上游地址和 Provider Key。
+- [ ] 新增或检查模型。
+- [ ] 将模型绑定到可用 Channel，并确认 Provider、模型和 Channel 都为 `ACTIVE`。
+- [ ] 给测试用户增加少量人工测试余额；本项目不接入真实支付。
+- [ ] 为测试用户创建平台 API Key，并妥善保存仅显示一次的明文 Key。
+- [ ] 调用 `/v1/chat/completions`，确认真实上游转发成功。
+- [ ] 查看用户侧和管理员侧日志。
+- [ ] 查看用户侧和管理员侧账单流水。
+- [ ] 临时降低限流阈值并重复调用，确认收到 HTTP `429`，测试后恢复生产值。
+- [ ] 测试 `/health`、`/health/db` 和 `/health/redis`。
+
+### 演示数据初始化脚本
+
+本机已安装依赖且 `.env` 已配置时，运行：
+
+```bash
+ADMIN_EMAIL='admin@example.com' \
+ADMIN_PASSWORD='replace-with-your-own-strong-password' \
+ADMIN_NAME='Administrator' \
+./scripts/bootstrap-demo.sh
+```
+
+云服务器使用生产 Compose 时，先启动 PostgreSQL 和 Redis 并构建 API 镜像，然后运行 Docker 模式：
+
+```bash
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d postgres redis
+docker compose --env-file .env.production -f docker-compose.prod.yml build api web
+
+ADMIN_EMAIL='admin@example.com' \
+ADMIN_PASSWORD='replace-with-your-own-strong-password' \
+ADMIN_NAME='Administrator' \
+BOOTSTRAP_MODE=docker \
+./scripts/bootstrap-demo.sh
+```
+
+脚本依次执行 production migrate、seed 和 `admin:create`。真实密码只能通过环境变量传入，不要写入脚本或提交到 Git。
+
+### 部署后 Smoke Test
+
+先完成 Provider、模型、Channel、测试用户余额和平台 API Key 配置，再运行：
+
+```bash
+API_BASE_URL='https://your-domain.example' \
+PLATFORM_API_KEY='replace-with-your-platform-api-key' \
+TEST_MODEL='your-model-slug' \
+TEST_PROMPT='Reply with OK for the deployment smoke test.' \
+./scripts/smoke-test.sh
+```
+
+`API_BASE_URL` 默认是 `http://localhost:4000`，`TEST_MODEL` 默认是 `gpt-4o-mini`，`TEST_PROMPT` 也有默认值。`PLATFORM_API_KEY` 必须显式提供。脚本会逐项检查 `/health`、`/health/db`、`/health/redis`、`/v1/models` 和 `/v1/chat/completions`，任一步失败都会输出失败项并最终返回非零退出码。
+
+## Phase 7 curl 验收示例
+
+以下示例既可以用于本机，也可以用于生产域名。生产环境请使用 HTTPS，并将示例变量替换为自己的值。不要把真实密码、JWT 或 Key 提交到 Git。
+
+```bash
+export API_BASE_URL='http://localhost:4000'
+```
+
+### 登录并获取 JWT
+
+```bash
+JWT=$(curl -sS -X POST "$API_BASE_URL/api/auth/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"demo@example.com","password":"replace-with-your-password"}' \
+  | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).jwt.accessToken')
+```
+
+管理员登录使用相同接口，只需换成管理员邮箱和密码：
+
+```bash
+ADMIN_JWT=$(curl -sS -X POST "$API_BASE_URL/api/auth/login" \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@example.com","password":"replace-with-your-admin-password"}' \
+  | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).jwt.accessToken')
+```
+
+### 创建平台 API Key
+
+```bash
+PLATFORM_API_KEY=$(curl -sS -X POST "$API_BASE_URL/api/api-keys" \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $JWT" \
+  -d '{"name":"Deployment acceptance"}' \
+  | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).key')
+```
+
+明文平台 API Key 只会返回一次，请存入密码管理器。
+
+### 调用 `/v1/models`
+
+```bash
+curl -sS "$API_BASE_URL/v1/models" \
+  -H "Authorization: Bearer $PLATFORM_API_KEY"
+```
+
+### 调用 `/v1/chat/completions`
+
+```bash
+curl -sS -X POST "$API_BASE_URL/v1/chat/completions" \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $PLATFORM_API_KEY" \
+  -d '{"model":"your-model-slug","messages":[{"role":"user","content":"Reply with OK for the deployment acceptance test."}]}'
+```
+
+### 调用健康检查
+
+```bash
+curl -sS "$API_BASE_URL/health"
+curl -sS "$API_BASE_URL/health/db"
+curl -sS "$API_BASE_URL/health/redis"
+```
+
+### 管理员人工调整用户余额
+
+先在后台用户列表或 `/api/admin/users` 查询用户 ID，再执行人工测试充值：
+
+```bash
+USER_ID=$(curl -sS "$API_BASE_URL/api/admin/users?email=demo@example.com" \
+  -H "Authorization: Bearer $ADMIN_JWT" \
+  | node -pe 'JSON.parse(fs.readFileSync(0,"utf8")).items[0].id')
+
+curl -sS -X POST "$API_BASE_URL/api/admin/users/$USER_ID/balance-adjustments" \
+  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $ADMIN_JWT" \
+  -d '{"amount":"10.000000","type":"RECHARGE","description":"Deployment acceptance manual recharge"}'
+```
